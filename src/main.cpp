@@ -64,6 +64,7 @@ int src_rst_btn_debounce_time = 0;
 
 /* -- STATES -- */
 int current_state = 0;
+boolean startup_led_off_seen = false;
 
 /* -- HELPERS -- */
 void setShortPinState(boolean desiredState, int pinId)
@@ -130,6 +131,7 @@ void stateTransitions() {
       if (src_pwr_btn_state) {
         ps_on = true;
         targetPowerState = POWER_STATE_ON;
+        startup_led_off_seen = false;
         current_state = 1;
       }
     break;
@@ -141,8 +143,13 @@ void stateTransitions() {
         mb_pwr_btn = true;
       }
 
-      // When motherboard LED turns on, release power button and move to next step
-      if (pwr_good && mb_pwr_led) {
+      // Ignore a stale on indication until the LED has first gone off
+      if (!mb_pwr_led) {
+        startup_led_off_seen = true;
+      }
+
+      // Wait for the motherboard LED to turn back on before releasing the power button
+      if (pwr_good && startup_led_off_seen && mb_pwr_led) {
         mb_pwr_btn = false;
         current_state = 2;
       }
