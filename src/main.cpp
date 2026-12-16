@@ -20,8 +20,8 @@
 #define MB_RST_BTN 5 // Short-pin
 #define MB_PWR_LED 6
 // Buttons
-#define SRC_PWR_BTN 7
-#define SRC_RST_BTN 8
+#define SRC_PWR_BTN 7 // Pulldown
+#define SRC_RST_BTN 8 // Pulldown
 // LEDs
 #define LED_0 9 // Power button state
 #define LED_1 10 // Reset button state
@@ -30,14 +30,28 @@
 #define LED_4 A0 // Desired state (> 0)
 
 // - Globals - //
+// Desired state
 #define DESIRED_STATE_ON 1
 #define DESIRED_STATE_OFF 0
 #define DESIRED_STATE_SLEEP 2
-
 int desiredState = 0;
-int count = 0;
-boolean pwr_btn_state = false;
 
+// Button debouncing
+#define DEBOUNCE_DELAY 5
+int count = 0;
+boolean counter_paused = false;
+
+boolean src_pwr_btn_current_state = false;
+boolean src_pwr_btn_last_state = false;
+boolean src_pwr_btn_state = false;
+int src_pwr_btn_debounce_time = 0;
+
+boolean src_rst_btn_current_state = false;
+boolean src_rst_btn_last_state = false;
+boolean src_rst_btn_state = false;
+int src_rst_btn_debounce_time = 0;
+
+/* -- HELPERS -- */
 void setShortPinState(boolean desiredState, int pinId)
 {
   if (desiredState) {
@@ -47,6 +61,30 @@ void setShortPinState(boolean desiredState, int pinId)
   } else {
     // Bring the desired pin to High-Z
     pinMode(pinId, INPUT);
+  }
+}
+
+void buttonDebounce() {
+  // Power button
+  src_pwr_btn_current_state = digitalRead(SRC_PWR_BTN);
+  if (src_pwr_btn_current_state != src_pwr_btn_last_state) {
+    src_pwr_btn_debounce_time = millis();
+    src_pwr_btn_last_state = src_pwr_btn_current_state;
+  }
+
+  if ((millis() - src_pwr_btn_debounce_time) > DEBOUNCE_DELAY) {
+    src_pwr_btn_state = src_pwr_btn_current_state;
+  }
+
+  // Reset button
+  src_rst_btn_current_state = digitalRead(SRC_PWR_BTN);
+  if (src_rst_btn_current_state != src_rst_btn_last_state) {
+    src_rst_btn_debounce_time = millis();
+    src_rst_btn_last_state = src_rst_btn_current_state;
+  }
+
+  if ((millis() - src_rst_btn_debounce_time) > DEBOUNCE_DELAY) {
+    src_rst_btn_state = src_rst_btn_current_state;
   }
 }
 
@@ -60,6 +98,8 @@ void setup()
   // Normal inputs
   pinMode(MB_PWR_LED, INPUT);
   pinMode(PWR_GOOD_PIN, INPUT);
+  pinMode(SRC_PWR_BTN, INPUT);
+  pinMode(SRC_RST_BTN, INPUT);
 
   // Normal outputs
   pinMode(LED_0, OUTPUT);
@@ -71,10 +111,13 @@ void setup()
 
 void loop()
 {
-  pwr_btn_state = digitalRead(MB_PWR_BTN);
+  buttonDebounce();
 
-  if (pwr_btn_state) {
+  if (src_pwr_btn_state && !counter_paused) {
     count++;
+    counter_paused = true;
+  } else if (!src_pwr_btn_state && counter_paused) {
+    counter_paused = false;
   }
 
   switch(count % 5) {
