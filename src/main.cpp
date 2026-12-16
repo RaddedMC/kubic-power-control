@@ -19,7 +19,7 @@
 // Motherboard
 #define MB_PWR_BTN 4 // Short-pin
 #define MB_RST_BTN 5 // Short-pin
-#define MB_PWR_LED 6 // Input, high when on, low when off
+#define MB_PWR_LED 6 // Pullup input, high when on, low when off
 // Buttons
 #define SRC_PWR_BTN 7 // Pulldown
 #define SRC_RST_BTN 8 // Pulldown
@@ -104,7 +104,7 @@ void updateButtons() {
 
 void updateInputSignals() {
   pwr_good = digitalRead(PWR_GOOD_PIN);
-  mb_pwr_led = digitalRead(MB_PWR_LED);
+  mb_pwr_led = (digitalRead(MB_PWR_LED) == LOW); // hehe active low
 }
 
 void updateOutputSignals() {
@@ -187,10 +187,12 @@ void setup()
   setShortPinState(false, MB_RST_BTN);
 
   // Normal inputs
-  pinMode(MB_PWR_LED, INPUT);
   pinMode(PWR_GOOD_PIN, INPUT);
   pinMode(SRC_PWR_BTN, INPUT);
   pinMode(SRC_RST_BTN, INPUT);
+
+  // Pullup inputs
+  pinMode(MB_PWR_LED, INPUT_PULLUP);
 
   // Normal outputs
   pinMode(LED_0, OUTPUT);
