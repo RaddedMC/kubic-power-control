@@ -171,6 +171,11 @@ void stateTransitions() {
     break;
 
     case 3:
+      // Waiting for PC to shut off
+
+      // Power button continues to pass through
+      mb_pwr_btn = src_pwr_btn_state;
+
       // Allow the motherboard LED to recover before shutting down the PSU
       {
         const unsigned long shutdownElapsed = millis() - powerOffDebounceTime;
