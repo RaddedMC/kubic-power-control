@@ -33,14 +33,14 @@
 // - Globals - //
 
 // Delays
-#define PSU_SHUTDOWN_WAIT 1000
+#define PSU_SHUTDOWN_WAIT 10000
 
 // PowerState
 #define POWER_STATE_OFF 0
 #define POWER_STATE_ON 1
 #define POWER_STATE_SLEEP 2
 int targetPowerState = 0;
-int powerOffDebounceTime = 0;
+unsigned long powerOffDebounceTime = 0;
 
 // Other states
 boolean ps_on = false; // Output state
@@ -54,7 +54,7 @@ boolean mb_pwr_btn = false; // Output state
 boolean src_pwr_btn_current_state = false;
 boolean src_pwr_btn_last_state = false;
 boolean src_pwr_btn_state = false;
-int src_pwr_btn_debounce_time = 0;
+unsigned long src_pwr_btn_debounce_time = 0;
 
 boolean src_rst_btn_current_state = false;
 boolean src_rst_btn_last_state = false;
@@ -171,13 +171,18 @@ void stateTransitions() {
     break;
 
     case 3:
-      // Motherboard has turned off
-      // Wait for delay, then turn off power supply
-      if ((millis() - powerOffDebounceTime) > PSU_SHUTDOWN_WAIT) {
-        ps_on = false;
-        // Then wait for power good to go off
-        if (!pwr_good) {
-          current_state = 0;
+      // Allow the motherboard LED to recover before shutting down the PSU
+      {
+        const unsigned long shutdownElapsed = millis() - powerOffDebounceTime;
+        if (mb_pwr_led && shutdownElapsed <= PSU_SHUTDOWN_WAIT) {
+          current_state = 2;
+          targetPowerState = POWER_STATE_ON;
+        } else if (shutdownElapsed > PSU_SHUTDOWN_WAIT) {
+          ps_on = false;
+          // Then wait for power good to go off
+          if (!pwr_good) {
+            current_state = 0;
+          }
         }
       }
     break;
