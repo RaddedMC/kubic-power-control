@@ -9,37 +9,47 @@
 /* -- INCLUDE -- */
 #include "Arduino.h"
 
+
 /* -- DEFINE -- */
 
 // - Hardware - //
 // PSU
 #define PS_ON_PIN 2 // Short-pin
-#define PWR_GOOD_PIN 3
+#define PWR_GOOD_PIN 3 // Input, high when on, low when off
 // Motherboard
 #define MB_PWR_BTN 4 // Short-pin
 #define MB_RST_BTN 5 // Short-pin
-#define MB_PWR_LED 6
+#define MB_PWR_LED 6 // Input, high when on, low when off
 // Buttons
 #define SRC_PWR_BTN 7 // Pulldown
 #define SRC_RST_BTN 8 // Pulldown
 // LEDs
-#define LED_0 9 // Power button state
-#define LED_1 10 // Reset button state
-#define LED_2 11 // MB Power LED state
+#define LED_0 9 // Desired state (> 0)
+#define LED_1 10 // MB power button state
+#define LED_2 11 // PS_ON signal
 #define LED_3 12 // PSU Power good state
-#define LED_4 A0 // Desired state (> 0)
+#define LED_4 A0 // MB Power LED state
 
 // - Globals - //
-// Desired state
-#define DESIRED_STATE_ON 1
-#define DESIRED_STATE_OFF 0
-#define DESIRED_STATE_SLEEP 2
-int desiredState = 0;
+
+// Delays
+#define PSU_SHUTDOWN_WAIT 1000
+
+// PowerState
+#define POWER_STATE_OFF 0
+#define POWER_STATE_ON 1
+#define POWER_STATE_SLEEP 2
+int targetPowerState = 0;
+int powerOffDebounceTime = 0;
+
+// Other states
+boolean ps_on = false; // Output state
+boolean pwr_good = false; // Input state
+boolean mb_pwr_led = false; // Input state
+boolean mb_pwr_btn = false; // Output state
 
 // Button debouncing
 #define DEBOUNCE_DELAY 5
-int count = 0;
-boolean counter_paused = false;
 
 boolean src_pwr_btn_current_state = false;
 boolean src_pwr_btn_last_state = false;
@@ -50,6 +60,10 @@ boolean src_rst_btn_current_state = false;
 boolean src_rst_btn_last_state = false;
 boolean src_rst_btn_state = false;
 int src_rst_btn_debounce_time = 0;
+
+
+/* -- STATES -- */
+int current_state = 0;
 
 /* -- HELPERS -- */
 void setShortPinState(boolean desiredState, int pinId)
@@ -64,7 +78,7 @@ void setShortPinState(boolean desiredState, int pinId)
   }
 }
 
-void buttonDebounce() {
+void updateButtons() {
   // Power button
   src_pwr_btn_current_state = digitalRead(SRC_PWR_BTN);
   if (src_pwr_btn_current_state != src_pwr_btn_last_state) {
@@ -77,7 +91,7 @@ void buttonDebounce() {
   }
 
   // Reset button
-  src_rst_btn_current_state = digitalRead(SRC_PWR_BTN);
+  src_rst_btn_current_state = digitalRead(SRC_RST_BTN);
   if (src_rst_btn_current_state != src_rst_btn_last_state) {
     src_rst_btn_debounce_time = millis();
     src_rst_btn_last_state = src_rst_btn_current_state;
@@ -88,6 +102,83 @@ void buttonDebounce() {
   }
 }
 
+void updateInputSignals() {
+  pwr_good = digitalRead(PWR_GOOD_PIN);
+  mb_pwr_led = digitalRead(MB_PWR_LED);
+}
+
+void updateOutputSignals() {
+  // Control signals
+  setShortPinState(ps_on, PS_ON_PIN);
+  setShortPinState(mb_pwr_btn, MB_PWR_BTN);
+  setShortPinState(src_rst_btn_state, MB_RST_BTN);
+
+  // Diagnostic LEDs
+  digitalWrite(LED_0, targetPowerState > 0);
+  digitalWrite(LED_1, mb_pwr_btn);
+  digitalWrite(LED_2, ps_on);
+  digitalWrite(LED_3, pwr_good);
+  digitalWrite(LED_4, mb_pwr_led);
+}
+
+void stateTransitions() {
+  switch(current_state) {
+    case 0:
+      // Initial state (all off)
+      // If power button is pressed, turn on PSU and move to next state
+      // We are now turning on, so set target power state
+      if (src_pwr_btn_state) {
+        ps_on = true;
+        targetPowerState = POWER_STATE_ON;
+        current_state = 1;
+      }
+    break;
+
+    case 1:
+      // PSU is on, waiting for good power
+      // When power becomes good, press motherboard power button
+      if (pwr_good) {
+        mb_pwr_btn = true;
+      }
+
+      // When motherboard LED turns on, release power button and move to next step
+      if (pwr_good && mb_pwr_led) {
+        mb_pwr_btn = false;
+        current_state = 2;
+      }
+    break;
+
+    case 2:
+      // PC is on
+
+      // Power button passes through
+      mb_pwr_btn = src_pwr_btn_state;
+
+      // TODO: Turn off MB if power good goes out
+      // If motherboard LED turns off, move to next state
+      if (!mb_pwr_led) {
+        current_state = 3;
+        powerOffDebounceTime = millis();
+        targetPowerState = POWER_STATE_OFF;
+      }
+    break;
+
+    case 3:
+      // Motherboard has turned off
+      // Wait for delay, then turn off power supply
+      if ((millis() - powerOffDebounceTime) > PSU_SHUTDOWN_WAIT) {
+        ps_on = false;
+        // Then wait for power good to go off
+        if (!pwr_good) {
+          current_state = 0;
+        }
+      }
+    break;
+  }
+}
+
+
+/* -- MAINS -- */
 void setup()
 {
   // Short-pins (set as output, write low)
@@ -111,51 +202,15 @@ void setup()
 
 void loop()
 {
-  buttonDebounce();
+  // Debounce buttons
+  updateButtons();
 
-  if (src_pwr_btn_state && !counter_paused) {
-    count++;
-    counter_paused = true;
-  } else if (!src_pwr_btn_state && counter_paused) {
-    counter_paused = false;
-  }
+  // Update input signals
+  updateInputSignals();
 
-  switch(count % 5) {
-    case 0:
-      digitalWrite(LED_0, true);
-      digitalWrite(LED_1, false);
-      digitalWrite(LED_2, false);
-      digitalWrite(LED_3, false);
-      digitalWrite(LED_4, false);
-      break;
-    case 1:
-      digitalWrite(LED_0, false);
-      digitalWrite(LED_1, true);
-      digitalWrite(LED_2, false);
-      digitalWrite(LED_3, false);
-      digitalWrite(LED_4, false);
-      break;
-    case 2:
-      digitalWrite(LED_0, false);
-      digitalWrite(LED_1, false);
-      digitalWrite(LED_2, true);
-      digitalWrite(LED_3, false);
-      digitalWrite(LED_4, false);
-      break;
-    case 3:
-      digitalWrite(LED_0, false);
-      digitalWrite(LED_1, false);
-      digitalWrite(LED_2, false);
-      digitalWrite(LED_3, true);
-      digitalWrite(LED_4, false);
-      break;
-    case 4:
-      digitalWrite(LED_0, false);
-      digitalWrite(LED_1, false);
-      digitalWrite(LED_2, false);
-      digitalWrite(LED_3, false);
-      digitalWrite(LED_4, true);
-      break;
-  }
+  // Handle state transitions
+  stateTransitions();
 
+  // Output
+  updateOutputSignals();
 }
