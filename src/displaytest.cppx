@@ -1,0 +1,23 @@
+#include <Arduino.h>
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+
+// Use the address found by the scanner. The size is 16 columns and 2 rows.
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+void setup() {
+  lcd.init();              // initialize the LCD
+  lcd.backlight();         // turn on the backlight
+
+  lcd.setCursor(0, 0);     // column 0, row 0
+  lcd.print("Hello, World!");
+  lcd.setCursor(0, 1);     // column 0, row 1
+  lcd.print("I2C LCD1602");
+}
+
+void loop() {
+    delay(1000);
+    lcd.noBacklight();
+    delay(1000);
+    lcd.backlight();
+}
