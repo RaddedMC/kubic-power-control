@@ -23,12 +23,6 @@
 // Buttons
 #define SRC_PWR_BTN 7 // Pulldown
 #define SRC_RST_BTN 8 // Pulldown
-// LEDs
-#define LED_0 9 // Desired state (> 0)
-#define LED_1 10 // MB power button state
-#define LED_2 11 // PS_ON signal
-#define LED_3 12 // PSU Power good state
-#define LED_4 A0 // MB Power LED state
 
 // - Globals - //
 
@@ -114,12 +108,8 @@ void updateOutputSignals() {
   setShortPinState(mb_pwr_btn, MB_PWR_BTN);
   setShortPinState(src_rst_btn_state, MB_RST_BTN);
 
-  // Diagnostic LEDs
-  digitalWrite(LED_0, targetPowerState > 0);
-  digitalWrite(LED_1, mb_pwr_btn);
-  digitalWrite(LED_2, ps_on);
-  digitalWrite(LED_3, pwr_good);
-  digitalWrite(LED_4, mb_pwr_led);
+  // Set Arduino's internal LED to match desired power state
+  digitalWrite(LED_BUILTIN, targetPowerState > 0);
 }
 
 void stateTransitions() {
@@ -205,18 +195,11 @@ void setup()
 
   // Normal inputs
   pinMode(PWR_GOOD_PIN, INPUT);
-  pinMode(SRC_PWR_BTN, INPUT);
-  pinMode(SRC_RST_BTN, INPUT);
 
   // Pullup inputs
   pinMode(MB_PWR_LED, INPUT_PULLUP);
-
-  // Normal outputs
-  pinMode(LED_0, OUTPUT);
-  pinMode(LED_1, OUTPUT);
-  pinMode(LED_2, OUTPUT);
-  pinMode(LED_3, OUTPUT);
-  pinMode(LED_4, OUTPUT);
+  pinMode(SRC_PWR_BTN, INPUT_PULLUP);
+  pinMode(SRC_RST_BTN, INPUT_PULLUP);
 }
 
 void loop()
