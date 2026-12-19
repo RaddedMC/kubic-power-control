@@ -6,6 +6,9 @@
  * Radded
  */
 
+// Reset function so the arduino can reboot itself
+void(* resetFunc) (void) = 0;
+
 /* -- INCLUDE -- */
 #include "Arduino.h"
 
@@ -21,8 +24,8 @@
 #define MB_RST_BTN 5 // Short-pin
 #define MB_PWR_LED 6 // Pullup input, high when on, low when off
 // Buttons
-#define SRC_PWR_BTN 7 // Pulldown
-#define SRC_RST_BTN 8 // Pulldown
+#define SRC_PWR_BTN 7 // Active-low button with internal pullup
+#define SRC_RST_BTN 8 // Active-low button with internal pullup
 
 // - Globals - //
 
@@ -59,6 +62,7 @@ int src_rst_btn_debounce_time = 0;
 /* -- STATES -- */
 int current_state = 0;
 boolean startup_led_off_seen = false;
+boolean mb_pwr_good_set = false;
 
 /* -- HELPERS -- */
 void setShortPinState(boolean desiredState, int pinId)
@@ -75,24 +79,34 @@ void setShortPinState(boolean desiredState, int pinId)
 
 void updateButtons() {
   // Power button
-  src_pwr_btn_current_state = digitalRead(SRC_PWR_BTN);
+  src_pwr_btn_current_state = (digitalRead(SRC_PWR_BTN) == LOW);
   if (src_pwr_btn_current_state != src_pwr_btn_last_state) {
     src_pwr_btn_debounce_time = millis();
     src_pwr_btn_last_state = src_pwr_btn_current_state;
   }
 
   if ((millis() - src_pwr_btn_debounce_time) > DEBOUNCE_DELAY) {
+    if (src_pwr_btn_current_state != src_pwr_btn_state) {
+      Serial.print("PWR BTN ");
+      if (src_pwr_btn_current_state) Serial.println("PRESS");
+      else Serial.println("RELEASE");
+    }
     src_pwr_btn_state = src_pwr_btn_current_state;
   }
 
   // Reset button
-  src_rst_btn_current_state = digitalRead(SRC_RST_BTN);
+  src_rst_btn_current_state = (digitalRead(SRC_RST_BTN) == LOW);
   if (src_rst_btn_current_state != src_rst_btn_last_state) {
     src_rst_btn_debounce_time = millis();
     src_rst_btn_last_state = src_rst_btn_current_state;
   }
 
   if ((millis() - src_rst_btn_debounce_time) > DEBOUNCE_DELAY) {
+    if (src_rst_btn_current_state != src_rst_btn_state) {
+      Serial.print("RST BTN ");
+      if (src_rst_btn_current_state) Serial.println("PRESS");
+      else Serial.println("RELEASE");
+    }
     src_rst_btn_state = src_rst_btn_current_state;
   }
 }
@@ -119,6 +133,7 @@ void stateTransitions() {
       // If power button is pressed, turn on PSU and move to next state
       // We are now turning on, so set target power state
       if (src_pwr_btn_state) {
+        Serial.println("0 -> 1: Turning PSU on");
         ps_on = true;
         targetPowerState = POWER_STATE_ON;
         startup_led_off_seen = false;
@@ -129,18 +144,23 @@ void stateTransitions() {
     case 1:
       // PSU is on, waiting for good power
       // When power becomes good, press motherboard power button
-      if (pwr_good) {
+      if (pwr_good && !mb_pwr_good_set) {
+        Serial.println("1: Power is now good! Turning on motherboard");
         mb_pwr_btn = true;
+        mb_pwr_good_set = true;
       }
 
       // Ignore a stale on indication until the LED has first gone off
-      if (!mb_pwr_led) {
+      if (!mb_pwr_led && !startup_led_off_seen) {
+        Serial.println("1: Stale-on cleared");
         startup_led_off_seen = true;
       }
 
       // Wait for the motherboard LED to turn back on before releasing the power button
       if (pwr_good && startup_led_off_seen && mb_pwr_led) {
+        Serial.println("1 -> 2: MB is on, releasing power button");
         mb_pwr_btn = false;
+        mb_pwr_good_set = false;
         current_state = 2;
       }
     break;
@@ -154,6 +174,7 @@ void stateTransitions() {
       // TODO: Turn off MB if power good goes out
       // If motherboard LED turns off, move to next state
       if (!mb_pwr_led) {
+        Serial.println("2 -> 3: MB is off");
         current_state = 3;
         powerOffDebounceTime = millis();
         targetPowerState = POWER_STATE_OFF;
@@ -166,18 +187,23 @@ void stateTransitions() {
       // Power button continues to pass through
       mb_pwr_btn = src_pwr_btn_state;
 
-      // Allow the motherboard LED to recover before shutting down the PSU
-      {
-        const unsigned long shutdownElapsed = millis() - powerOffDebounceTime;
-        if (mb_pwr_led && shutdownElapsed <= PSU_SHUTDOWN_WAIT) {
-          current_state = 2;
-          targetPowerState = POWER_STATE_ON;
-        } else if (shutdownElapsed > PSU_SHUTDOWN_WAIT) {
-          ps_on = false;
-          // Then wait for power good to go off
-          if (!pwr_good) {
-            current_state = 0;
-          }
+      // Wait for an elapsed time.
+      // If motherboard comes back on, go to state 2
+      // If motherboard remains off, turn off PSU
+      const unsigned long shutdownElapsed = millis() - powerOffDebounceTime;
+      if (mb_pwr_led && shutdownElapsed <= PSU_SHUTDOWN_WAIT) {
+        Serial.println("3 -> 2: MB came back on");
+        current_state = 2;
+        targetPowerState = POWER_STATE_ON;
+      } else if (shutdownElapsed > PSU_SHUTDOWN_WAIT) {
+        if (!mb_pwr_good_set) Serial.println("3 -> 0: MB did not come back on in time, turning off PSU");
+        mb_pwr_good_set = true;
+        ps_on = false;
+        // Then wait for power good to go off
+        if (!pwr_good) {
+          Serial.println("3 -> 2: Power good cleared");
+          mb_pwr_good_set = false;
+          current_state = 0;
         }
       }
     break;
@@ -188,6 +214,10 @@ void stateTransitions() {
 /* -- MAINS -- */
 void setup()
 {
+  // Initialize Serial
+  Serial.begin(9600);
+  Serial.println("INIT minikubic power control");
+
   // Short-pins (set as output, write low)
   setShortPinState(false, PS_ON_PIN);
   setShortPinState(false, MB_PWR_BTN);
@@ -200,12 +230,24 @@ void setup()
   pinMode(MB_PWR_LED, INPUT_PULLUP);
   pinMode(SRC_PWR_BTN, INPUT_PULLUP);
   pinMode(SRC_RST_BTN, INPUT_PULLUP);
+
+  // Built-in power-state LED
+  pinMode(LED_BUILTIN, OUTPUT);
+
+  Serial.println("Ready");
 }
 
 void loop()
 {
   // Debounce buttons
   updateButtons();
+
+  // If both buttons are pressed at the same time, force reboot
+  if (src_pwr_btn_state == true && src_rst_btn_state == true) {
+    Serial.println("HARD RESET NOW");
+    delay(100);
+    resetFunc();
+  }
 
   // Update input signals
   updateInputSignals();
