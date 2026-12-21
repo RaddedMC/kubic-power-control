@@ -11,6 +11,8 @@ void(* resetFunc) (void) = 0;
 
 /* -- INCLUDE -- */
 #include "Arduino.h"
+#include "Wire.h"
+#include "LiquidCrystal_I2C.h"
 
 
 /* -- DEFINE -- */
@@ -26,6 +28,8 @@ void(* resetFunc) (void) = 0;
 // Buttons
 #define SRC_PWR_BTN 7 // Active-low button with internal pullup
 #define SRC_RST_BTN 8 // Active-low button with internal pullup
+// Display
+LiquidCrystal_I2C lcd(0x27, 16, 2);
 
 // - Globals - //
 
@@ -65,6 +69,14 @@ boolean startup_led_off_seen = false;
 boolean mb_pwr_good_set = false;
 
 /* -- HELPERS -- */
+void lcdprint(String message, int posx, int posy) {
+  lcd.setCursor(posx, posy);
+  lcd.print(message);
+}
+void lcdprint(String message) {
+  lcdprint(message, 0, 0);
+}
+
 void setShortPinState(boolean desiredState, int pinId)
 {
   if (desiredState) {
@@ -86,11 +98,6 @@ void updateButtons() {
   }
 
   if ((millis() - src_pwr_btn_debounce_time) > DEBOUNCE_DELAY) {
-    if (src_pwr_btn_current_state != src_pwr_btn_state) {
-      Serial.print("PWR BTN ");
-      if (src_pwr_btn_current_state) Serial.println("PRESS");
-      else Serial.println("RELEASE");
-    }
     src_pwr_btn_state = src_pwr_btn_current_state;
   }
 
@@ -102,11 +109,6 @@ void updateButtons() {
   }
 
   if ((millis() - src_rst_btn_debounce_time) > DEBOUNCE_DELAY) {
-    if (src_rst_btn_current_state != src_rst_btn_state) {
-      Serial.print("RST BTN ");
-      if (src_rst_btn_current_state) Serial.println("PRESS");
-      else Serial.println("RELEASE");
-    }
     src_rst_btn_state = src_rst_btn_current_state;
   }
 }
@@ -122,6 +124,14 @@ void updateOutputSignals() {
   setShortPinState(mb_pwr_btn, MB_PWR_BTN);
   setShortPinState(src_rst_btn_state, MB_RST_BTN);
 
+  // Display changes in power/reset button state
+  if (mb_pwr_btn) lcdprint("P", 14, 1);
+  else lcdprint(" ", 14, 1);
+  if (src_rst_btn_current_state) lcdprint("R", 15, 1);
+  else lcdprint(" ", 15, 1);
+  if (mb_pwr_led) lcdprint("M", 13, 1);
+  else lcdprint(" ", 13, 1);
+
   // Set Arduino's internal LED to match desired power state
   digitalWrite(LED_BUILTIN, targetPowerState > 0);
 }
@@ -133,11 +143,12 @@ void stateTransitions() {
       // If power button is pressed, turn on PSU and move to next state
       // We are now turning on, so set target power state
       if (src_pwr_btn_state) {
-        Serial.println("0 -> 1: Turning PSU on");
+        lcdprint("1: PSU ON       ");
         ps_on = true;
         targetPowerState = POWER_STATE_ON;
         startup_led_off_seen = false;
         current_state = 1;
+        lcd.backlight();
       }
     break;
 
@@ -145,20 +156,20 @@ void stateTransitions() {
       // PSU is on, waiting for good power
       // When power becomes good, press motherboard power button
       if (pwr_good && !mb_pwr_good_set) {
-        Serial.println("1: Power is now good! Turning on motherboard");
+        lcdprint("1: PWR GOOD     ");
         mb_pwr_btn = true;
         mb_pwr_good_set = true;
       }
 
       // Ignore a stale on indication until the LED has first gone off
       if (!mb_pwr_led && !startup_led_off_seen) {
-        Serial.println("1: Stale-on cleared");
+        lcdprint("1: S-ON CLR     ");
         startup_led_off_seen = true;
       }
 
       // Wait for the motherboard LED to turn back on before releasing the power button
       if (pwr_good && startup_led_off_seen && mb_pwr_led) {
-        Serial.println("1 -> 2: MB is on, releasing power button");
+        lcdprint("2: PWR PRESS    ");
         mb_pwr_btn = false;
         mb_pwr_good_set = false;
         current_state = 2;
@@ -174,7 +185,7 @@ void stateTransitions() {
       // TODO: Turn off MB if power good goes out
       // If motherboard LED turns off, move to next state
       if (!mb_pwr_led) {
-        Serial.println("2 -> 3: MB is off");
+        lcdprint("3: MB OFF       ");
         current_state = 3;
         powerOffDebounceTime = millis();
         targetPowerState = POWER_STATE_OFF;
@@ -192,18 +203,19 @@ void stateTransitions() {
       // If motherboard remains off, turn off PSU
       const unsigned long shutdownElapsed = millis() - powerOffDebounceTime;
       if (mb_pwr_led && shutdownElapsed <= PSU_SHUTDOWN_WAIT) {
-        Serial.println("3 -> 2: MB came back on");
+        lcdprint("2: MB BACK      ");
         current_state = 2;
         targetPowerState = POWER_STATE_ON;
       } else if (shutdownElapsed > PSU_SHUTDOWN_WAIT) {
-        if (!mb_pwr_good_set) Serial.println("3 -> 0: MB did not come back on in time, turning off PSU");
+        if (!mb_pwr_good_set) Serial.println("3: MB TIMEOUT   ");
         mb_pwr_good_set = true;
         ps_on = false;
         // Then wait for power good to go off
         if (!pwr_good) {
-          Serial.println("3 -> 2: Power good cleared");
+          lcdprint("0: PWR CLR      ");
           mb_pwr_good_set = false;
           current_state = 0;
+          lcd.noBacklight();
         }
       }
     break;
@@ -214,9 +226,10 @@ void stateTransitions() {
 /* -- MAINS -- */
 void setup()
 {
-  // Initialize Serial
-  Serial.begin(9600);
-  Serial.println("INIT minikubic power control");
+  // Initialize display
+  lcd.init();
+  lcd.noBacklight();
+  lcdprint("INIT            ");
 
   // Short-pins (set as output, write low)
   setShortPinState(false, PS_ON_PIN);
@@ -234,7 +247,7 @@ void setup()
   // Built-in power-state LED
   pinMode(LED_BUILTIN, OUTPUT);
 
-  Serial.println("Ready");
+  lcdprint("READY           ");
 }
 
 void loop()
@@ -244,7 +257,7 @@ void loop()
 
   // If both buttons are pressed at the same time, force reboot
   if (src_pwr_btn_state == true && src_rst_btn_state == true) {
-    Serial.println("HARD RESET NOW");
+    lcdprint("HARD RESET      ");
     delay(100);
     resetFunc();
   }
